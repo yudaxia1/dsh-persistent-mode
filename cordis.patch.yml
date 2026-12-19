@@ -1,0 +1,4 @@
+# Host-side time limits and session-local UI only. Keep DSH's existing driver.
+- insert:
+    - id: persistent-lab
+      name: dsh-persistent-lab

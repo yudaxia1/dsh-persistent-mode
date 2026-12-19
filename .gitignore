@@ -1,0 +1,15 @@
+node_modules/
+.verification/
+.trial/
+*.log
+.DS_Store
+*.tmp
+.env
+.env.*
+.dsh/
+.credentials.yaml
+.npmrc
+.pnpm-store/
+coverage/
+release/GITHUB-DRAFT.md
+release/github/

@@ -1,0 +1,33 @@
+{
+  "archiveSHA256": "058b827ccbc655c7247754b134650380fdb396fb15769072f0dc615280d0ad88",
+  "dsh": "0.3.0-rc.4",
+  "provider": "deepseek-official",
+  "model": "deepseek-flash",
+  "selection": "选择模型，当前 DeepSeek-V4.1-Flash，推理等级 Off",
+  "allFlash": true,
+  "usage": {
+    "inputTokens": 3228,
+    "cacheReadTokens": 77056,
+    "cacheWriteTokens": 0,
+    "outputTokens": 240,
+    "totalTokens": 80524
+  },
+  "turns": 2,
+  "roundMessages": 1,
+  "elapsedMs": 2556,
+  "timerDuringRun": "00:01",
+  "timerAtCompletion": "00:02",
+  "originalMessages": 1,
+  "goalCreations": 1,
+  "steps": 5,
+  "automaticRounds": 1,
+  "finish": "complete",
+  "tools": [
+    "read",
+    "get_goal",
+    "update_goal"
+  ],
+  "totalsCorrect": true,
+  "unmodified": true,
+  "pageErrors": 0
+}

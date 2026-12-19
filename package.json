@@ -1,0 +1,55 @@
+{
+  "name": "dsh-persistent-lab",
+  "version": "0.1.1",
+  "description": "∞ 持续模式 · DSH 原生目标的时间控制、等待状态与验证记录",
+  "type": "module",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "./lib/index.mjs",
+  "exports": {
+    ".": "./lib/index.mjs",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "engines": {
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "0.3.0-rc.3 || 0.3.0-rc.4"
+  },
+  "files": [
+    "lib/index.mjs",
+    "lib/client.js",
+    "lib/THIRD-PARTY.txt",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-model-selection",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "npm run build && npm test",
+    "prepack": "npm run build",
+    "test:web": "node scripts/flash-test.mjs --preview",
+    "test:flash": "node scripts/flash-test.mjs --live"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright-core": "1.64.1",
+    "zod": "4.6.6"
+  }
+}
