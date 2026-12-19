@@ -30,7 +30,7 @@ export function makeModel(ctx,binding) {
     if (!response?.ok) throw new Error(response?.error?.message || '当前连接无法使用持续模式。')
     return {...response.value,received:performance.now()}
   }
-  const settingsOf=({minutes,rounds,reportOnly})=>({minutes,rounds,reportOnly})
+  const settingsOf=({minutes,rounds,reportOnly,checks=[]})=>({minutes,rounds,reportOnly,checks})
   async function refresh() {
     if (inFlight || value.busy) {again=true;return}
     const rev=++sequence
@@ -57,7 +57,7 @@ export function makeModel(ctx,binding) {
     update({busy:true,error:''})
     try {
       const data=await rpc(action,payload)
-      update({data,offline:false,linking:false,expanded:action==='kill',dismissed:null,
+      update({data,offline:false,linking:false,expanded:action==='kill'||action==='wake',dismissed:null,
         settings:data.armed?settingsOf(data.armed):{...DEFAULTS}})
     } catch(e) {
       update({error:e.message})
@@ -78,23 +78,54 @@ export function makeModel(ctx,binding) {
     if (focus) input.focus()
   }
   function link(goal) {
-    const {minutes,reportOnly}=value.settings
-    return mutate('link',{id:goal.id,revision:goal.revision,minutes,reportOnly,requestId:nextId()})
+    const {minutes,reportOnly,checks}=value.settings
+    return mutate('link',{id:goal.id,revision:goal.revision,minutes,reportOnly,checks,requestId:nextId()})
   }
   return {input,update,refresh,mutate,arm,unarm,link,
     subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
     snapshot:()=>value}
 }
 
+export const checkLabels={missing:'待核验',running:'检验中',passed:'已通过',failed:'未通过',stale:'需复验',unknown:'待核验'}
+export function checkSummary(r) {
+  const items=r?.checks??[]
+  if (!items.length) return ''
+  const count=items.filter(c=>c.state==='passed').length
+  return count===items.length?'验收通过':count+'/'+items.length+' 项通过'
+}
+// DSH commits the goal before the assistant sends its final wrap-up. Keep
+// fetching the host snapshot until that turn (and any owned job) has settled.
+export function shouldRefresh(data) {
+  const r=data?.run
+  return !!(data?.armed || (r && (!r.end || data.running ||
+    r.jobs.some(j=>j.state==='running'||j.state==='stopping'))))
+}
+export function waitTitle(w,now) {
+  const seconds=Math.max(0,Math.ceil((w.until-now)/1000))
+  const suffix=seconds>0?(seconds>=60?Math.ceil(seconds/60)+' 分钟':seconds+' 秒')+'后复查':'正在复查'
+  return (w.type==='job'?'等作业':'等消息')+' · '+suffix
+}
 export function runTitle(data) {
   const {goal:g,run:r}=data
   if (r.unsaved) return '记录未保存'
+  if (r.end==='complete' && r.checks?.length) return '已交付 · '+checkSummary(r)
   if (r.end) return {complete:'目标已完成',ended:'已结束',replaced:'已更换目标',cleared:'目标已清除'}[r.end]
   if (r.expired) return '时间已到'
+  if (r.pauseReason==='verification') return '已暂停 · 验收未通过'
+  if (r.pauseReason==='repeat') return '已暂停 · 重复失败'
   if (g?.phase==='blocked') return g.roundsStarted>=g.maxGoalRounds?'轮次已用完':'目标受阻'
   if (g?.phase==='paused') return '已暂停'
   if (g?.activation!=='armed') return '待手动恢复'
+  if (r.waits?.length) return waitTitle(r.waits[0],data.now)
   if (r.waiting) return '等待后台任务'
+  if (r.repeated) return '连续失败 · 请检查'
+  if (r.checks?.some(c=>c.state==='running')) return '正在验收'
+  if (['pwsh','bash'].includes(r.activity)) return '正在执行命令'
+  if (['read','read_image','grep','glob','list'].includes(r.activity)) return '正在检查文件'
+  if (['write','edit','apply_patch'].includes(r.activity)) return '正在修改文件'
+  if (r.checks?.some(c=>c.state==='stale')) return '等待复验'
+  if (r.checks?.some(c=>c.state==='failed')) return '验收未通过'
+  if (r.checks?.length) return r.checks.every(c=>c.state==='passed')?'验收通过':'进行中 · '+checkSummary(r)
   return '持续模式'
 }
 export function jobOutcome(job) {

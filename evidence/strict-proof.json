@@ -1,0 +1,28 @@
+{
+  "version": "0.2.0",
+  "dsh": "0.3.0-rc.4",
+  "archiveSHA256": "919d7950661fbd7d1ef9aa5e543220f7a7648701251fddb6614526503648ba86",
+  "allFlash": true,
+  "userMessages": 1,
+  "goals": 1,
+  "steps": 7,
+  "tokens": 117290,
+  "cacheReadTokens": 112768,
+  "manualWake": true,
+  "tools": [
+    "wait_agent",
+    "pwsh",
+    "job_list",
+    "pwsh",
+    "get_goal",
+    "update_goal"
+  ],
+  "check": "nodeSingle",
+  "attempts": 2,
+  "state": "passed",
+  "exitCode": 0,
+  "jobLinked": true,
+  "end": "complete",
+  "unmodified": true,
+  "pageErrors": 0
+}

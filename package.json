@@ -1,7 +1,7 @@
 {
   "name": "dsh-persistent-lab",
-  "version": "0.1.1",
-  "description": "∞ 持续模式 · DSH 原生目标的时间控制、等待状态与验证记录",
+  "version": "0.2.0",
+  "description": "∞ 持续模式 · DSH 目标续跑、严格验收、重复失败暂停与可打断等待",
   "type": "module",
   "private": true,
   "license": "UNLICENSED",
@@ -45,7 +45,9 @@
     "check": "npm run build && npm test",
     "prepack": "npm run build",
     "test:web": "node scripts/flash-test.mjs --preview",
-    "test:flash": "node scripts/flash-test.mjs --live"
+    "test:flash": "node scripts/flash-test.mjs --live",
+    "test:strict": "node scripts/strict-flash.mjs --live",
+    "test:strict:preflight": "node scripts/strict-flash.mjs --preflight"
   },
   "devDependencies": {
     "esbuild": "0.25.12",

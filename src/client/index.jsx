@@ -1,6 +1,6 @@
 import React, {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
-import {MAX} from '../shared.mjs'
-import {makeModel,duration,label,runTitle,jobOutcome} from './session.mjs'
+import {CHECKS, MAX} from '../shared.mjs'
+import {makeModel,duration,label,runTitle,jobOutcome,checkLabels,checkSummary,shouldRefresh} from './session.mjs'
 import {effortState,selectionFor} from './effort.mjs'
 import css from './styles.css'
 
@@ -12,6 +12,7 @@ const openJob = j=>['running','stopping'].includes(j.state)
 const failedJob = j=>j.state==='failed' || (j.state==='completed' && j.exitCode!=null && j.exitCode!==0)
 const ignore = ()=>{}
 const time = ms=>new Date(ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})
+const preciseTime = ms=>new Date(ms).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})
 const elapsed = ms => ms<60000 ? Math.max(0,Math.ceil(ms/1000))+' 秒' : Math.ceil(ms/60000)+' 分钟'
 const statusKey = (g,r) => ({id:g.id,revision:g.revision,runId:r.runId})
 const phaseLabel = {active:'进行中',paused:'已暂停',blocked:'受阻'}
@@ -54,23 +55,40 @@ function NumberField({kind='minutes',value,set}) {
 function Setup({model,view,goal,linking}) {
   const {settings,busy}=view
   const change = patch=>model.update({settings:{...settings,...patch},error:''})
-  return <div className="pl-body">
+  return <><div className="pl-body">
     {linking && <div className="pl-copy">关联现有目标后，保留已用轮次和当前状态，计时从关联时开始。请在原目标栏手动恢复。</div>}
     <div className="pl-line pl-settings">
       <NumberField value={settings.minutes} set={minutes=>change({minutes})}/>
       {!linking && <NumberField kind="rounds" value={settings.rounds} set={rounds=>change({rounds})}/>}
-      <label className="pl-check"><input type="checkbox" checked={settings.reportOnly} onChange={e=>change({reportOnly:e.target.checked})}/>只报告</label>
+      <label className="pl-check"><input type="checkbox" checked={settings.reportOnly} onChange={e=>change({reportOnly:e.target.checked,checks:[]})}/>只报告</label>
     </div>
     <div className="pl-note">先到上限即停止自动推进，等待和暂停也计时。一个轮次可能调用模型多次。</div>
+    {!settings.reportOnly && <div className="pl-checks">
+      <div className="pl-line">
+        <label className="pl-field">严格验收
+          <select value="" aria-label="添加验收命令" disabled={busy||settings.checks.length>=MAX.checks}
+            onChange={e=>{const id=e.target.value;if(id)change({checks:[...settings.checks,id]})}}>
+            <option value="">{settings.checks.length===MAX.checks?'已选满 3 项':settings.checks.length?'再选一项':'仅记录结果（默认）'}</option>
+            {Object.entries(CHECKS).filter(([id])=>!settings.checks.includes(id)).map(([id,cmd])=><option key={id} value={id}>{cmd}</option>)}
+          </select>
+        </label>
+        {settings.checks.map(id=><button type="button" key={id} className="pl-chip" aria-label={'移除 '+CHECKS[id]}
+          onClick={()=>change({checks:settings.checks.filter(x=>x!==id)})}>{CHECKS[id]} ×</button>)}
+      </div>
+      <div className="pl-note">{settings.checks.length?
+        '只选你信任的项目命令。由 DSH 依照原有权限执行，全部通过后模型才能提交完成。运行期间观察本地项目变更，修改后需复验。':
+        '可选 1 至 3 条命令作为完成条件。不选时仅展示已有结果。'}</div>
+    </div>}
     {settings.reportOnly && <div className="pl-note">仅允许查询目标、读取、搜索、查看已有任务和汇报完成或受阻。不会撤销已发出的操作。</div>}
-    {!linking && <div className="pl-line pl-actions">
+  </div>
+    {!linking && <div className="pl-line pl-actions pl-footer">
       <button className="pl-primary" type="button" disabled={busy} onClick={()=>model.arm(settings).catch(ignore)}>保存设置</button>
     </div>}
-    {linking && <div className="pl-line">
+    {linking && <div className="pl-line pl-footer">
       <button className="pl-primary" type="button" disabled={busy} onClick={()=>model.link(goal).catch(ignore)}>确认关联</button>
       <button className="pl-link" type="button" onClick={()=>model.update({linking:false,expanded:false,error:''})}>取消</button>
     </div>}
-  </div>
+  </>
 }
 
 function Details({model,view,goal}) {
@@ -89,16 +107,33 @@ function Details({model,view,goal}) {
   }
   const done = r.jobs.filter(j=>j.state==='completed' && j.exitCode===0).length
   const failures = r.jobs.filter(failedJob).length
-  return <div className="pl-body">
+  return <><div className="pl-body">
     <div className="pl-timing">
       <span>{time(r.start)} 开始</span>
       <div className="pl-track"><i style={{width:fraction+'%'}}/></div>
       <span>{time(r.stoppedAt??r.deadline)} {r.stoppedAt?'结束':'截止'}</span>
     </div>
-    {current && goal.objective && <div className="pl-objective"><b>原生目标</b> {goal.objective}</div>}
+    {current && goal.objective && <details className="pl-goal"><summary>原生目标</summary><div className="pl-objective">{goal.objective}</div></details>}
     {r.reportOnly && <div className="pl-note">本任务后续只报告。新命令、写入和委派已受限，先前发出的操作和已有后台任务可能继续。</div>}
     {r.adjusted>0 && <div className="pl-note">本任务已收到 {r.adjusted} 条用户调整。</div>}
-    {r.repeated && <div className="pl-warn">相邻两轮出现相同的失败调用，请检查是否需要调整方案。</div>}
+    {r.repeated && <div className="pl-warn">{r.failedTool} 已连续 {r.failures} 轮出现同样的失败。{r.pauseReason==='repeat'?'已停止自动尝试，请补充条件后在原生目标栏恢复。':'再有一轮相同失败将暂停。'}</div>}
+    {r.waits?.map(w=><div className="pl-line pl-wait" key={w.id}>
+      <span>{w.type==='job'?'后台作业 '+w.jobId.slice(-6):'等待外部状态或新消息'} · 预计 {preciseTime(w.until)} 复查</span>
+      <button type="button" disabled={!canAct} onClick={()=>action('wake',{waitId:w.id})} title="仅打断本次等待，继续检查可能调用模型">立即检查</button>
+    </div>)}
+    {r.checks?.length>0 && <div className="pl-checks">
+      <div className="pl-heading"><b>严格验收</b><span>{checkSummary(r)}</span></div>
+      {r.checks.map(c=><div key={c.id} className="pl-result" data-check={c.state}>
+        <code>{CHECKS[c.id]}</code>
+        <span className="pl-note">{c.jobId?'作业 '+c.jobId.slice(-6)+' · #'+c.seq:''}{c.exitCode!=null?' · 退出码 '+c.exitCode:''}</span>
+        <b>{checkLabels[c.state]}</b>
+      </div>)}
+      {r.pauseReason==='verification'?<div className="pl-warn">缺少通过证据，已暂停。请核对命令和项目目录，再从原生目标栏手动恢复，或结束持续模式。</div>:
+        r.denied>0 && <div className="pl-note">已拦截 {r.denied} 次未达标的完成请求。{managed?'再次未达标就提交完成会暂停。':''}</div>}
+      {r.checks.some(c=>c.state==='unknown') && <div className="pl-note">无法确认本地作业、退出码或变更监控状态，请核对后复验。</div>}
+      {r.workspaceChanged && <div className="pl-warn">工作目录已换，请结束本次持续模式并在新目录重新关联目标。</div>}
+      {r.checks.some(c=>c.state==='stale') && <div className="pl-note">工作区、目标或会话状态有变化，旧结果需重新验证。</div>}
+    </div>}
     {r.unsaved && <div className="pl-warn">记录未保存，已请求停止。请核对原生目标，避免重复提交。</div>}
     {r.expired && !r.unsaved && <div className="pl-line">
       <NumberField value={extension} set={setExtension}/>
@@ -106,7 +141,7 @@ function Details({model,view,goal}) {
       <span className="pl-note">增加后需手动恢复</span>
     </div>}
     {managed && r.round>=r.cap && goal?.phase==='blocked' && <div className="pl-warn">轮次已用完。请先在 DSH 中调整目标上限，或结束本次任务。</div>}
-    <div className="pl-heading"><b>验收记录</b><span className={failures?'pl-warn':''}>{failures?'后台任务未通过 '+failures:done?'后台任务通过 '+done:'未验证'}</span></div>
+    <div className="pl-heading"><b>执行记录</b><span className={failures?'pl-warn':''}>{failures?'历史作业未通过 '+failures:done?'作业通过 '+done:'暂无作业结果'}</span></div>
     {r.jobs.map(j=><div className="pl-line pl-job" key={j.id}>
       <span className="pl-mono" title={j.id}>{j.kind} · {j.id.slice(-6)}</span>
       <span>{jobOutcome(j)}</span>
@@ -115,15 +150,17 @@ function Details({model,view,goal}) {
     {r.evidence.length>0 && <ol className="pl-log" aria-label="最近的工具结果">
       {r.evidence.slice().reverse().map(e=><li key={e.seq}>
         <span>{e.round?`自动 `+e.round:`首轮`}</span><span className="pl-mono">{e.name}</span>
-        <span className={e.ok?'':'pl-warn'}>{e.ok?'已返回':'失败'}</span><span>#{e.seq}</span>
+        <span className={e.ok||e.manualWake?'':'pl-warn'}>{e.manualWake?'已唤醒':e.ok?'已返回':'失败'}</span><span>#{e.seq}</span>
       </li>)}
     </ol>}
-    <div className="pl-note">退出码只证明对应任务的结果。工具返回或目标完成不代表全部验收通过，具体结论请核对会话和轨迹。</div>
-    {managed && <div className="pl-line pl-actions">
+    {r.steps>0 && <div className="pl-note">模型回复 {r.steps} 次{r.tokens?' · '+r.tokens.toLocaleString()+' tokens':''}{r.cacheRead?' · 缓存读取 '+r.cacheRead.toLocaleString():''}</div>}
+    <div className="pl-note">退出码只证明对应命令的结果。工具返回或目标完成不代表全部验收通过。</div>
+  </div>
+    {managed && !confirm && <div className="pl-line pl-actions pl-footer">
       {!r.reportOnly && <button type="button" disabled={!canAct} onClick={()=>setConfirm({kind:'restrict'})}>切换为只报告</button>}
       <button type="button" className="pl-danger" disabled={!canAct} onClick={()=>setConfirm({kind:'end'})}>结束持续模式</button>
     </div>}
-    {confirm && <div className="pl-confirm" role="group" aria-label="确认操作">
+    {confirm && <div className="pl-confirm pl-footer" role="group" aria-label="确认操作">
       <span>{confirm.kind==='kill'?'请求终止后台任务 '+confirm.jobId.slice(-6)+'，不结束目标。':
         confirm.kind==='restrict'?'本次任务后续只报告，不能切回写入。已发出的操作可能继续。':
         '停止自动推进并保留原目标。已有后台任务会继续运行。'}</span>
@@ -133,7 +170,7 @@ function Details({model,view,goal}) {
           {confirm.kind==='kill'?'确认终止':confirm.kind==='restrict'?'确认只报告':'确认结束'}</button>
       </div>
     </div>}
-  </div>
+  </>
 }
 
 export function apply(ctx) {
@@ -238,7 +275,7 @@ export function apply(ctx) {
   function Dock(props) {
     const {model,view,goal,r,owned,armed}=useModel(props)
     const {busy,data,offline,expanded}=view
-    const track=owned || armed || Boolean(r?.jobs.some(openJob))
+    const track=shouldRefresh(data)
     useEffect(()=>{void model.refresh()},[model,goal?.id,goal?.revision,r?.runId])
     useEffect(()=>{
       if (!track) return
@@ -270,8 +307,8 @@ export function apply(ctx) {
     const toggle=()=>{
       const change={expanded:!expanded}
       if (armed && expanded) {
-        const {minutes,rounds,reportOnly}=data.armed
-        change.settings={minutes,rounds,reportOnly}
+        const {minutes,rounds,reportOnly,checks=[]}=data.armed
+        change.settings={minutes,rounds,reportOnly,checks}
       }
       model.update(change)
     }
@@ -295,7 +332,8 @@ export function apply(ctx) {
           <InfinityMark/><strong aria-live="polite">{status}</strong>
           {!linking && <Clock {...{data,setup,offline}}/>}
           {extra && <span className="pl-tag">只报告</span>}
-          {!setup && r.jobs.some(failedJob) && <span className="pl-warn">有未通过项</span>}
+          {armed && data.armed.checks?.length>0 && <span className="pl-tag">严格验收 · {data.armed.checks.length}</span>}
+          {!setup && !r.checks?.length && r.jobs.some(failedJob) && <span className="pl-warn">有未通过项</span>}
           <svg aria-hidden="true" className="pl-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none">
             <path stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" d="m3 7.5 3-3 3 3"/>
           </svg>

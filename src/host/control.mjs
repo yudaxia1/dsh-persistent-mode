@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto'
 import {ensure, requestsReportOnly, validate, MAX} from '../shared.mjs'
-import {getJob, guidance, noticeJobId, observe, openJob, readJob, reportGuard, wantsReport} from './events.mjs'
+import {getJob, guidance, noticeJobId, observe, openJob, readJob, reportGuard, resetFailures, toolOutcome, wantsReport} from './events.mjs'
+import {checkJob, checkResult, closeWatch, directory, initChecks, invalidate, names, newChecks, pendingChecks, startCheck, watchProject} from './acceptance.mjs'
+import {cancelWaits, wake, withWait} from './wait.mjs'
 
 const ref = g => ({id:g.id,revision:g.revision})
 const active = g => g?.phase === 'active' && g.activation === 'armed'
@@ -32,12 +34,16 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     // A host pause aborts the live turn. Never abort an unrelated human turn.
     const g = ctx.goals.get(s.agent)
     if (!owned(s,g) || !active(g)) return
+    cancelWaits(s)
     if (s.agent.status === 'running' && !s.inRound) ctx.goals.disarm(s.agent)
     else if (why === 'time' && s.agent.status === 'idle') ctx.goals.block(s.agent,ref(g),timeout)
     else ctx.goals.pause(s.agent,ref(g))
   }
   function unsafe(s) {
     s.unsaved = true
+    cancelWaits(s)
+    closeWatch(s)
+    if (!s.record.end) invalidate(s)
     unschedule(s)
     if (live(s)) {
       try { stop(s,'storage') } catch {
@@ -82,21 +88,28 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
   }
   function bind(agent,record) {
     const prev = states.get(agent.id)
-    if (prev) unschedule(prev)
+    if (prev) {unschedule(prev);cancelWaits(prev);closeWatch(prev)}
     const retired = prev?.agent===agent ? prev.retired : new Map()
     if (prev?.agent===agent) {
       for (const j of prev.record.jobs) if (openJob(j.state)) retired.set(j.id,j)
       while (retired.size>48) retired.delete(retired.keys().next().value)
     }
-    const s = {agent,record,retired,waiting:null,inRound:false,calls:new Map(),timer:null,unsaved:false}
+    record={checks:[],pauseReason:null,denied:0,failedTool:null,failures:0,steps:0,tokens:0,cacheRead:0,...record}
+    const s = {agent,record,retired,waiting:null,inRound:false,calls:new Map(),timer:null,unsaved:false,
+      waits:new Map(),manualWakes:new Set()}
+    initChecks(s,ctx,clock.watch??watchProject,()=>{void persist(s)})
     states.set(agent.id,s)
     return s
   }
   function finish(s,reason) {
     if (!s.record.end) {
+      for (const c of s.record.checks) if (c.state==='running') c.state='unknown'
+      s.checkCalls.clear()
+      s.checkJobs.clear()
       s.record.end = reason
       s.record.stoppedAt = clock.now()
-      s.waiting = null
+      cancelWaits(s)
+      closeWatch(s)
       unschedule(s)
     }
   }
@@ -105,11 +118,21 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     const r = s.record
     if (g?.id !== r.goalId) finish(s,g?'replaced':'cleared')
     else {
+      if (g.revision!==r.revision && g.phase!=='complete') {
+        invalidate(s)
+        cancelWaits(s)
+        if (active(g)) {
+          r.pauseReason=null
+          r.denied=0
+          s.lastDenial=null
+          resetFailures(s)
+        }
+      }
       r.revision = g.revision
       r.cap = g.maxGoalRounds
       r.round = g.roundsStarted
       if (g.phase === 'complete') finish(s,'complete')
-      if (g.phase !== 'active') s.waiting = null
+      if (!active(g)) {cancelWaits(s);closeWatch(s)}
     }
   }
   function restore(agent) {
@@ -117,6 +140,11 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     const r = table.get(agent.id)
     if (!r) return
     const s = bind(agent,structuredClone(r))
+    // Offline edits and work done by an old process cannot be revalidated.
+    if (!s.record.end) {
+      invalidate(s)
+      if (s.record.pauseReason!=='repeat') resetFailures(s)
+    }
     // Reconcile only against a live goal. Never create, arm or resume on load.
     const g = ctx.goals.get(agent)
     reconcile(s,g)
@@ -133,7 +161,10 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     const r = s?.record
     const run = r ? {
       ...r,jobs:r.jobs.map(j=>readJob(ctx,agent.id,j)),unsaved:s.unsaved,
-      waiting:s.waiting?.kind ?? null,expired:!r.end && expired(s),
+      waiting:s.waiting?.kind ?? null,waits:Array.from(s.waits.values(),w=>w.view),
+      activity:s.calls.values().next().value?.name??null,
+      workspaceChanged:r.checks.length>0 && !r.end && !s.workspace,
+      expired:!r.end && expired(s),
     } : null
     return structuredClone({goal,run,armed:armed.get(agent)??null,warning:warnings.get(agent)??null,now:clock.now(),running:agent.status==='running'})
   }
@@ -144,7 +175,7 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
       start,deadline:start+input.minutes*60000,
       reportOnly:input.reportOnly || requestsReportOnly(goal.objective),
       round:goal.roundsStarted,cap:goal.maxGoalRounds,end:null,stoppedAt:null,
-      evidence:[],jobs:[],repeated:false,adjusted:0,
+      evidence:[],jobs:[],repeated:false,adjusted:0,checks:newChecks(input.checks),
     })
     bound.inRound=Boolean(initialId)
     bound.initialId=initialId
@@ -207,13 +238,17 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
         ensure(!owned(s,g),'本会话已有持续任务，请先查看它的进度。')
         ensure(ctx.tools.get('get_goal',agent) && ctx.tools.get('update_goal',agent) &&
                ctx.tools.get('job_output',agent),'当前会话缺少原生目标或后台任务工具。')
+        if (input.checks?.length) {
+          ensure(directory(ctx,agent) && (ctx.tools.get('pwsh',agent)||ctx.tools.get('bash',agent)),
+            '严格验收需要本地项目目录和 DSH 原生 PowerShell 或 Bash。')
+        }
         warnings.delete(agent)
         if (action === 'arm') {
           ensure(!armed.has(agent) || armed.get(agent).requestId===input.requestId,changed)
           ensure(!g || g.phase === 'complete','当前已有目标。请关联原目标，或先从原生目标栏清除它。')
           ensure(agent.status === 'idle' && !agent.inbox.nextTurn.length && !agent.inbox.nextStep.length,
             '请等本轮及排队消息处理完再开始。')
-          armed.set(agent,{...input})
+          armed.set(agent,structuredClone(input))
         } else {
           ensure(g && g.id === input.id && g.revision === input.revision && g.phase !== 'complete',changed)
           ensure(agent.status === 'idle','请先暂停原目标，等当前轮次结束后再关联。')
@@ -232,15 +267,21 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
         return snapshot(agent)
       }
       ensure(owned(s,g),changed)
+      if (action==='wake') {
+        ensure(active(g) && !expired(s) && !s.unsaved && wake(s,input.waitId),'等待已结束，请查看最新进度。')
+        return snapshot(agent)
+      }
       if (action === 'end') {
         stop(s,'end')
         finish(s,'ended')
       } else if (action === 'restrict') {
         r.reportOnly = true
+        cancelWaits(s)
       } else if (action === 'extend') {
         ensure(expired(s) && !active(g) && !s.unsaved,'仅可给已到时且停止推进的任务增加时间。')
         r.deadline = clock.now() + input.minutes*60000
         r.runId = randomUUID()
+        invalidate(s)
         schedule(s)
       }
       ensure(await checkpoint(s),stopped)
@@ -258,6 +299,20 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     schedule(s)
     void persist(s)
   }
+  function activation({sessionId,goal}) {
+    const s=states.get(sessionId)
+    // A driver error can disarm without a durable goal/change. A normal
+    // completion emits this edge first, so wait for its revision to settle.
+    if (!s || goal?.activation!=='disarmed' || !owned(s,goal)) return
+    queueMicrotask(()=>{
+      if (!live(s)) return
+      const g=ctx.goals.get(s.agent)
+      if (!owned(s,g) || g.phase!=='active' || active(g) || g.revision!==goal.revision) return
+      cancelWaits(s)
+      closeWatch(s)
+      if (invalidate(s)) void persist(s)
+    })
+  }
   function sessionEvent(session,event) {
     if (event.type==='turn/end') {
       const agent=ctx.agents.get(session.id)
@@ -265,13 +320,24 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     }
     const s = states.get(session.id)
     if (!s || s.agent.session !== session) return
-    if (observe(ctx,s,event)) void persist(s)
+    let changed=observe(ctx,s,event)
+    if (event.type==='job/registered'||event.type==='job/settled') changed=checkJob(ctx,s,event)||changed
+    if (!s.record.end && event.type==='workspace-root/change' && directory(ctx,s.agent)!==s.workspace) {
+      closeWatch(s)
+      s.workspace=null
+      changed=invalidate(s)||changed
+    }
+    if (changed) {
+      if (s.record.failures>=3 && !s.record.pauseReason && s.inRound) pauseFor(s,'repeat')
+      void persist(s)
+    }
   }
   function steer({agent,message}) {
     const s = current(agent)
     if (s && !s.record.end && !s.record.reportOnly && wantsReport(message) &&
         agent.inbox.nextStep.some(m=>m.id===message.id)) {
       s.record.reportOnly = true
+      cancelWaits(s)
       void persist(s)
     }
   }
@@ -291,6 +357,7 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
       return retired || s.record.end || expired(s) || s.unsaved || !active(ctx.goals.get(agent))
     })) return {kind:'enter',messages:[]}
     if (s.record.end) return next()
+    if (s.record.pauseReason && s.inRound && !messages.some(m=>m.source?.kind==='user')) return {kind:'reject'}
     if (s.initialId && messages.some(m=>m.id===s.initialId)) {
       if (!await s.ready || !live(s)) return {kind:'reject'}
     }
@@ -320,14 +387,75 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     }
     return next()
   }
+  function pauseFor(s,reason) {
+    const g=ctx.goals.get(s.agent)
+    if (!live(s) || !owned(s,g) || !active(g) || s.record.pauseReason) return
+    s.record.pauseReason=reason
+    cancelWaits(s)
+    // Session event observers may be inside a log append. Defer the native
+    // mutation, fence it to the precise attempt, and block dispatch meanwhile.
+    const key=s.record.runId
+    queueMicrotask(()=>{
+      if (!live(s) || key!==s.record.runId || s.record.pauseReason!==reason) return
+      const current=ctx.goals.get(s.agent)
+      if (!owned(s,current) || !active(current) || current.revision!==g.revision) return
+      try {ctx.goals.pause(s.agent,ref(g))} catch {unsafe(s)}
+    })
+  }
+
+  function completion(s,g,exec) {
+    if (!s.record.checks.length || exec.name!=='update_goal' || exec.arguments?.action!=='complete' ||
+        exec.arguments.goal_id!==g.id || exec.arguments.revision!==g.revision) return
+    if (s.workspace!==directory(ctx,s.agent) || !s.unwatch) invalidate(s)
+    const missing=pendingChecks(s.record)
+    if (!missing.length) return
+    const id=exec.token??exec.callId??exec
+    if (s.lastDenial!==id && active(g) && !s.record.pauseReason) {
+      s.lastDenial=id
+      s.record.denied++
+      if (s.record.denied>=2 || s.record.reportOnly) pauseFor(s,'verification')
+      void persist(s)
+    }
+    return '严格验收尚未通过 '+names(missing)+'。'+(s.record.pauseReason?
+      '持续任务已暂停，请等待用户处理。':'请在预算内修正并核对指定检查。再次未达标就提交完成会暂停任务。')
+  }
   function guard(exec) {
     if (reportFallback.has(exec.agent)) return reportGuard(exec.name,exec.arguments,null)
     const s = current(exec.agent)
     if (!s || (s.record.end && !s.inRound)) return
     const g = ctx.goals.get(exec.agent)
-    if (g?.id !== s.record.goalId || (!s.inRound && !active(g))) return
+    if (g?.id !== s.record.goalId) return
+    // Model completion is guarded in human turns too. Direct native user
+    // controls are unaffected. A stale revision remains DSH's decision.
+    if (!s.record.end && exec.name==='update_goal' && exec.arguments?.action==='complete') {
+      const reason=completion(s,g,exec)
+      if (reason) return reason
+    }
+    if (!s.inRound && !active(g)) return
     if (s.unsaved || expired(s) || s.record.end === 'ended') return '本次持续任务已停止，不能发起新的操作。'
+    if (s.record.end==='complete' && s.record.checks.length && s.inRound &&
+        !['get_goal','read','grep','glob','list','job_list','job_output'].includes(exec.name))
+      return '本次严格验收已经结束，不能继续修改验收结果。请汇报结论。'
+    if (s.record.pauseReason && s.inRound) return '持续任务已暂停，请等待用户处理。'
     if (s.record.reportOnly) return reportGuard(exec.name,exec.arguments,g.id)
+  }
+  async function aroundTool(exec,next) {
+    const s=current(exec.agent)
+    if (!s || s.record.end) return next()
+    const g=ctx.goals.get(exec.agent)
+    if (!owned(s,g)) return next()
+    // Check once more after any asynchronous admission or intervening siblings.
+    const denial=guard(exec)
+    if (denial) return {isError:true,error:{message:denial},content:[{type:'text',text:denial}]}
+    if (!active(g)) return next()
+    if (startCheck(ctx,s,exec)) void persist(s)
+    return withWait(ctx,s,exec,next,clock.now)
+  }
+  function onResult(exec,result) {
+    const s=current(exec.agent)
+    if (!s || s.record.end) return
+    toolOutcome(s,exec,result)
+    if (checkResult(ctx,s,exec,result)) void persist(s)
   }
   function prompt({session}) {
     const s = states.get(session?.id)
@@ -342,6 +470,8 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     const s = current(agent)
     if (s) {
       unschedule(s)
+      cancelWaits(s)
+      closeWatch(s)
       states.delete(agent.id)
     }
   }
@@ -349,6 +479,8 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     disposed = true
     for (const s of states.values()) {
       unschedule(s)
+      cancelWaits(s)
+      closeWatch(s)
       try {
         if (ctx.agents.get(s.agent.id) === s.agent && owned(s,ctx.goals.get(s.agent))) ctx.goals.disarm(s.agent)
       } catch { /* host already disposed */ }
@@ -356,5 +488,5 @@ export function controller(ctx, table, clock = {now:Date.now, set:setTimeout, cl
     states.clear()
     await Promise.all(writes.values())
   }
-  return {execute,restore,claimed,changedGoal,sessionEvent,steer,beforeStep,guard,prompt,release,close}
+  return {execute,restore,claimed,changedGoal,activation,sessionEvent,steer,beforeStep,guard,aroundTool,onResult,prompt,release,close}
 }

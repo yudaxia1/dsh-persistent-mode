@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {validate,requestsReportOnly,DEFAULTS,ENDPOINT,ControlError} from '../src/shared.mjs'
-import {duration,jobOutcome,makeModel} from '../src/client/session.mjs'
+import {duration,jobOutcome,makeModel,shouldRefresh} from '../src/client/session.mjs'
 import {handle} from '../src/host/rpc.mjs'
 
 const start={...DEFAULTS,requestId:'request-1'}
+test('completion still refreshes while DSH is recording its final reply',()=>{
+  const run={end:'complete',jobs:[]}
+  assert.equal(shouldRefresh({run,running:true}),true)
+  assert.equal(shouldRefresh({run,running:false}),false)
+  assert.equal(shouldRefresh({run:{...run,jobs:[{state:'running'}]},running:false}),true)
+  assert.equal(shouldRefresh({run:null,running:true}),false)
+})
 const payload={action:'arm',sessionId:'session-A',input:start}
 const envelope={type:'client-request',method:ENDPOINT,rpcId:'call-1',payload}
 const request=(message=envelope,type='application/json; charset=UTF-8')=>

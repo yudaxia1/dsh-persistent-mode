@@ -1,13 +1,17 @@
 import {controller} from '../src/host/control.mjs'
 import {recordSchema} from '../src/host/domain.mjs'
 import {DEFAULTS} from '../src/shared.mjs'
+import {resolve} from 'node:path'
 
 export function mockHost() {
   let now=1000, nextTimer=0, nextGoal=0, seq=0
   const timers=new Map(), records=new Map(), agents=new Map(), jobs=new Map()
   const effects=[]
+  const watchers=new Set()
+  const workspace=resolve('example-project')
   const clock={
     now:()=>now,
+    watch:(_dir,dirty)=>{watchers.add(dirty);return ()=>watchers.delete(dirty)},
     set:(fn,delay)=>{
       timers.set(++nextTimer,{fn,at:now+delay})
       return nextTimer
@@ -24,6 +28,7 @@ export function mockHost() {
   }
   const ctx={
     agents,
+    workingDirectory:{get:()=>workspace,host:()=>undefined},
     sessionController:{resolveAgent:async id=>({agent:agents.get(id)})},
     sessions:{flush:async()=>true},
     tools:{get:()=>({})},
@@ -84,7 +89,7 @@ export function mockHost() {
     return {runId:run.runId,id:goal.id,revision:goal.revision}
   }
   return {
-    get host(){return host},first,agent,records,clock,timers,table,jobs,effects,ctx,start,status,keys,issue,event,round,rest,
+    get host(){return host},first,agent,records,clock,timers,table,jobs,effects,ctx,start,status,keys,issue,event,round,rest,workspace,watchers,
     change:(data,a=first)=>change(a,a.goal,data),
     async restart(){await host.close(); host=controller(ctx,table,clock)},
   }

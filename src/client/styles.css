@@ -31,9 +31,27 @@
 .pl-field,.pl-check {white-space:nowrap;gap:6px}
 .pl-field input {max-width:66px;font:inherit;color:inherit;padding:3px 5px;border:1px solid var(--pl-border);border-radius:6px;background:transparent}
 .pl-check input {accent-color:var(--pl-accent);margin:0}
+.pl-checks {display:grid;gap:6px;padding:9px 10px;border-radius:9px;background:color-mix(in srgb,var(--pl-accent) 5%,transparent)}
+.pl-checks select {font:inherit;color:inherit;max-width:185px;padding:4px 6px;border-radius:6px;border:1px solid var(--pl-border);background:var(--dsw-specific-menu,Canvas)}
+.pl-checks select:focus-visible {outline:2px solid var(--pl-accent);outline-offset:1px}
+.pl-checks .pl-chip {background:var(--pl-soft);color:var(--pl-accent);border:0}
+.pl-result {display:grid;grid-template-columns:minmax(85px,1fr) auto auto;gap:4px 12px;align-items:center;font-variant-numeric:tabular-nums}
+.pl-result code {overflow-wrap:anywhere;font-size:12px}
+.pl-result b {font-weight:550;color:var(--pl-muted)}
+.pl-result[data-check=passed] b {color:light-dark(#1c7955,#7ddab1)}
+.pl-result:is([data-check=failed],[data-check=stale]) b {color:var(--pl-warn)}
+.pl-wait {justify-content:space-between;border-radius:8px;padding:6px 10px;background:var(--pl-soft)}
+.pl-wait button {color:var(--pl-accent)}
+@container (max-width:480px) {
+  .pl-result {grid-template-columns:minmax(0,1fr) auto}
+  .pl-result .pl-note {grid-column:1/-1;grid-row:2}
+  .pl-result .pl-note:empty {display:none}
+  .pl-checks .pl-field {flex-wrap:wrap}
+}
 .pl-note {line-height:1.6;overflow-wrap:anywhere}
-.pl-objective {white-space:pre-wrap;overflow-wrap:anywhere;max-height:72px;overflow:auto;scrollbar-width:thin;flex-shrink:0}
-.pl-objective b {font-weight:550;margin-right:4px}
+.pl-goal {flex:none}
+.pl-goal summary {cursor:pointer;font-weight:550;width:fit-content}
+.pl-objective {white-space:pre-wrap;overflow-wrap:anywhere;color:var(--pl-muted);padding-block:4px}
 .pl-track {height:4px;border-radius:3px;flex:1;overflow:hidden;background:var(--pl-hover)}
 .pl-track i {display:block;background:var(--pl-accent);height:100%;border-radius:3px}
 .pl-heading,.pl-confirm {justify-content:space-between}
@@ -50,6 +68,8 @@
 .pl-banner {padding:4px 12px}
 .pl-banner button {margin-left:auto}
 .pl-actions {justify-content:flex-end}
+.pl-footer {padding:7px 12px;border-top:1px solid var(--pl-border)}
+.pl-confirm.pl-footer {border-radius:0 0 9px 9px}
 @container (max-width:430px) {
   .pl-budget {font-size:11px}
   .pl-card .pl-link {padding-inline:3px}

@@ -9,6 +9,12 @@ const job = z.object({
 })
 const item = z.object({
   seq:z.int(), name:z.string(), round:z.int(), ok:z.boolean(),
+  manualWake:z.optional(z.boolean()),
+})
+const check = z.object({
+  id:z.string(), state:z.enum(['missing','running','passed','failed','stale','unknown']),
+  seq:z.nullable(z.int()), jobId:z.nullable(z.string()), exitCode:z.nullable(z.int()),
+  round:z.int(), revision:z.int(), attempts:z.int(),
 })
 export const recordSchema = z.object({
   requestId:z.string(), runId:z.string(), goalId:z.string(),
@@ -18,6 +24,11 @@ export const recordSchema = z.object({
   evidence:z.array(item), jobs:z.array(job),
   repeated:z.boolean(), adjusted:z.int(), round:z.int(),
   revision:z.int(), cap:z.int(),
+  // Additive fields let an existing 0.1 store open without a destructive migration.
+  checks:z.optional(z.array(check)), denied:z.optional(z.int()),
+  pauseReason:z.optional(z.nullable(z.enum(['repeat','verification']))),
+  failures:z.optional(z.int()), failedTool:z.optional(z.nullable(z.string())),
+  steps:z.optional(z.int()), tokens:z.optional(z.int()), cacheRead:z.optional(z.int()),
 })
 export const spec = {
   name:'persistent_lab', version:1, layout:'per-record',

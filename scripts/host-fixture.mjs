@@ -18,7 +18,7 @@ export async function until(check, label, ms = 12000) {
   }
   throw new Error('Timeout: ' + label)
 }
-export async function openHost({ dsh, archive, liveKey, preview=true }) {
+export async function openHost({ dsh, archive, liveKey, preview=true, strict=false }) {
   const modules = resolve(dsh, 'node_modules')
   const cli = resolve(modules, '@deepseek-ai/dsh/lib/bin.js')
   const version = JSON.parse(await readFile(resolve(modules, '@deepseek-ai/dsh/package.json'))).version
@@ -78,7 +78,8 @@ export async function openHost({ dsh, archive, liveKey, preview=true }) {
   }
   async function launch() {
     logs=''
-    const hostEnv = {...env,DEEPSEEK_API_KEY:await liveKey(),LAB_ALLOW_FLASH:preview?'0':'1'}
+    const hostEnv = {...env,DEEPSEEK_API_KEY:await liveKey(),LAB_ALLOW_FLASH:preview?'0':'1',LAB_STRICT_CHECK:strict?'1':'0',
+      ...strict?{DSH_PERMISSION_MODE:'read-only'}:{}}
     child=spawn(process.execPath,[cli,'web','--host','127.0.0.1','--port','0','--no-open'],{cwd,env:hostEnv,windowsHide:true,stdio:['pipe','pipe','pipe']})
     for(const stream of [child.stdout,child.stderr]) stream.on('data',c=>{ logs+=c.toString() })
     url=await until(()=>{
