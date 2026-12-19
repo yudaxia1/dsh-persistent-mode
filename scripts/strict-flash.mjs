@@ -50,7 +50,7 @@ async function check(){
   await dock.waitFor()
   await editor.click({position:{x:10,y:8}})
   await dock.getByRole('button',{name:'持续模式设置'}).click()
-  await dock.getByRole('combobox').selectOption('nodeSingle')
+  await dock.getByRole('combobox',{name:'添加验收命令'}).selectOption('nodeSingle')
   await dock.getByRole('spinbutton').first().fill('3')
   await dock.getByRole('spinbutton').nth(1).fill('2')
   await dock.getByRole('button',{name:'保存设置'}).click()

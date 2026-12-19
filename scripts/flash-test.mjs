@@ -126,7 +126,7 @@ try {
   assert.equal(await dock.getByRole('combobox').count(),0)
   await dock.getByRole('button',{name:'保存设置'}).click()
   await dock.getByRole('button',{name:'保存设置'}).waitFor({state:'hidden'})
-  await dock.getByText('只报告',{exact:true}).waitFor()
+  await dock.getByText('只读',{exact:true}).waitFor()
   await capture('ready')
   if (!preview) {
     assert.match(await menu.getAttribute('aria-label'),/Flash/i)

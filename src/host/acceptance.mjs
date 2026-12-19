@@ -23,7 +23,7 @@ export function directory(ctx,agent) {
   } catch {return null}
 }
 
-// Only strict local runs observe filenames. No file contents, paths or commands
+// Only strict checks and independent reviews observe filenames. No file contents, paths or commands
 // are kept in storage. A dropped watcher cannot leave a valid "passed" badge.
 export function watchProject(root,dirty) {
   const watcher=watch(root,{recursive:true,persistent:false},(_event,file)=>{
@@ -49,7 +49,7 @@ export function initChecks(s,ctx,watchFn,onDirty) {
       s.unwatch=watchFn(s.workspace,failed=>{
         if (s.watchToken!==token || s.record.end) return
         if (failed) closeWatch(s)
-        if (invalidate(s)) onDirty()
+        onDirty(invalidate(s))
       })
       return typeof s.unwatch==='function'
     } catch {closeWatch(s);return false}

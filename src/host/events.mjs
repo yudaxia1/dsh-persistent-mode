@@ -45,7 +45,7 @@ export function toolOutcome(s,exec,result) {
 export function reportGuard(name, args, goalId) {
   if (checks.has(name)) return
   if (name === 'update_goal' && goalId && args?.goal_id === goalId && ['blocked','complete'].includes(args.action)) return
-  return '本次持续任务已切换到只报告。禁止写入、命令、新任务及其他有副作用的工具。请基于已有证据汇报，说明未验证项。'
+  return '本次持续任务已切换到只读。禁止写入、命令、新任务及其他有副作用的工具。请基于已有证据汇报，说明未验证项。'
 }
 
 export function isHuman(msg) {
@@ -195,7 +195,7 @@ export function guidance(record) {
       (record.denied?'本次仅剩一次修正机会。':''):'指定检查均已通过。')+
       '修改会使旧结果失效。只有确认所有检查通过后再提交完成。无法执行时说明缺口，请求用户接手。':'',
     '按验收项复查，并区分已通过、未通过、未验证。交付前使用 get_goal 获取当前修订，达成目标后用 update_goal(action="complete") 收尾，再向用户给出结论、证据和缺口。遇到持续的具体阻碍请说明，符合原生条件时用 blocked。不可自行提权、延长预算或绕过审批。',
-    record.reportOnly ? '用户已要求只报告。禁止修改文件、执行命令、新建任务或委派。可读取已有证据和已有任务输出，按只报告的范围交付。' : '',
+    record.reportOnly ? '用户已要求只读。禁止修改文件、执行命令、新建任务或委派。可读取已有证据和已有任务输出，按只读的范围交付。' : '',
     record.jobs.length ? '本次已登记的后台任务 ID 为 '+record.jobs.map(j=>j.id).join('、')+'。恢复时先核对 job_list，按需用 job_output 收取尚未读取的结果。' : '',
     record.repeated ? '已出现跨轮重复失败，请基于新证据调整方案，避免重复相同操作。' : '',
   ].filter(Boolean).join('\n')

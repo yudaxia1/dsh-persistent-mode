@@ -1,7 +1,7 @@
 {
   "name": "dsh-persistent-lab",
-  "version": "0.2.0",
-  "description": "∞ 持续模式 · DSH 目标续跑、严格验收、重复失败暂停与可打断等待",
+  "version": "0.3.0",
+  "description": "∞ 持续模式 · DSH 目标续跑、独立审查、团队协作与严格验收",
   "type": "module",
   "private": true,
   "license": "UNLICENSED",
@@ -47,7 +47,10 @@
     "test:web": "node scripts/flash-test.mjs --preview",
     "test:flash": "node scripts/flash-test.mjs --live",
     "test:strict": "node scripts/strict-flash.mjs --live",
-    "test:strict:preflight": "node scripts/strict-flash.mjs --preflight"
+    "test:strict:preflight": "node scripts/strict-flash.mjs --preflight",
+    "test:review": "node scripts/team-flash.mjs --review --drift --live",
+    "test:team:preflight": "node scripts/team-flash.mjs --team --preflight",
+    "test:team": "node scripts/team-flash.mjs --team --live"
   },
   "devDependencies": {
     "esbuild": "0.25.12",

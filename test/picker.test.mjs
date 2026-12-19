@@ -55,9 +55,9 @@ test('invalid or unbindable input cannot silently lift the requested read-only g
     await t.issue('arm',{...opts,reportOnly:true})
     t.host.claimed({agent:t.first,message:message(value)})
     assert.equal((await t.status()).run,null)
-    assert.match((await t.status()).warning,/只报告/)
-    assert.match(t.host.guard({agent:t.first,name:'bash'}),/只报告/)
-    assert.match(t.host.guard({agent:t.first,name:'update_goal',arguments:{goal_id:null,action:'complete'}}),/只报告/)
+    assert.match((await t.status()).warning,/只读/)
+    assert.match(t.host.guard({agent:t.first,name:'bash'}),/只读/)
+    assert.match(t.host.guard({agent:t.first,name:'update_goal',arguments:{goal_id:null,action:'complete'}}),/只读/)
     t.rest()
     assert.equal(t.host.guard({agent:t.first,name:'bash'}),undefined)
   }

@@ -1,0 +1,62 @@
+{
+  "version": "0.3.0",
+  "dsh": "0.3.0-rc.4",
+  "mode": "review",
+  "archiveSHA256": "764b29d3dbe59af568060e0e5d9aa138e0c1b81bb876e97df380dfa808f30884",
+  "allFlash": true,
+  "userMessages": 1,
+  "goals": 1,
+  "localSpawns": 2,
+  "peakMembers": 1,
+  "parentSteps": 7,
+  "parentTokens": 118791,
+  "memberSteps": 5,
+  "totalTokens": 161940,
+  "members": [
+    {
+      "role": "review",
+      "state": "issues",
+      "reads": 1,
+      "denied": 0,
+      "steps": 2,
+      "tokens": 17269,
+      "cacheRead": 14464,
+      "criteria": 3,
+      "differences": 1
+    },
+    {
+      "role": "review",
+      "state": "pass",
+      "reads": 2,
+      "denied": 0,
+      "steps": 3,
+      "tokens": 25880,
+      "cacheRead": 23680,
+      "criteria": 3,
+      "differences": 0
+    }
+  ],
+  "tools": [
+    "read",
+    "get_goal",
+    "update_goal",
+    "read",
+    "get_goal",
+    "update_goal",
+    "read",
+    "structured_output",
+    "read",
+    "read",
+    "structured_output"
+  ],
+  "confirmedCitation": true,
+  "analysesDelivered": false,
+  "firstRejected": true,
+  "end": "complete",
+  "originalDataAtEnd": true,
+  "pageErrors": 0,
+  "distinctSessions": true,
+  "reviewerWithoutBriefing": true,
+  "correctFinalAnswer": true,
+  "usageReconciled": true
+}

@@ -57,7 +57,7 @@ test('strict setup accepts only unique preset IDs and does not mix with report-o
     assert.throws(()=>arm(bad))
   }
   const t=mockHost()
-  await assert.rejects(t.start({checks:['npmTest'],reportOnly:true}),/只报告/)
+  await assert.rejects(t.start({checks:['npmTest'],reportOnly:true}),/只读/)
   t.ctx.workingDirectory.host=()=>({id:'remote'})
   await assert.rejects(t.start({checks:['npmTest']}),/本地项目/)
 })
@@ -138,7 +138,7 @@ test('manual stop stays available without falsely marking a check passed',async(
 test('report-only during strict work blocks new commands and stops on the first unverified claim',async()=>{
   const t=await begin()
   await t.issue('restrict',await t.keys())
-  assert.match(t.host.guard(exec(t,'pwsh',{command:'npm test'})),/只报告/)
+  assert.match(t.host.guard(exec(t,'pwsh',{command:'npm test'})),/只读/)
   assert.match(t.host.guard(complete(t)),/暂停/)
   await Promise.resolve()
   assert.equal(t.first.goal.phase,'paused')

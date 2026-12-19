@@ -1,13 +1,62 @@
 // Test-only bounds for the CSV task or one fixed node:test command. Never bundled.
 import {setTimeout as sleep} from 'node:timers/promises'
-import {existsSync} from 'node:fs'
+import {existsSync,readFileSync,writeFileSync} from 'node:fs'
+import {orders} from '../local-profile.mjs'
 import {basename, resolve} from 'node:path'
 export const name = 'lab-flash-bounds'
 export const inject = ['tools','goals','workingDirectory']
 export function apply(ctx) {
   let steps=0,tests=0,waits=0
   const strict=process.env.LAB_STRICT_CHECK==='1'
+  const team=process.env.LAB_TEAM_CHECK==='1'
+  const active=new Set()
+  const budgets=new Map()
+  if (team) {
+    // A change made by the test driver between the lead's read and its
+    // completion attempt. Never expose a write tool to any model.
+    if (process.env.LAB_ORDER_DRIFT==='1') {
+      const file=resolve(process.cwd(),'deepseek-harness/default-workspace/orders.csv')
+      const wrong=orders.replace('A16,paid,23.00','A16,paid,22.99')
+      let attempt
+      ctx.on('tools/pre-execute',async(exec,next)=>{
+        const decision=await next()
+        if (decision.kind==='allow' && !attempt && exec.name==='update_goal' && exec.arguments?.action==='complete' &&
+            exec.agent?.session.header?.origin!=='subagent' && readFileSync(file,'utf8')===orders) {
+          attempt=exec.token
+          writeFileSync(file,wrong)
+          console.log('LAB introduced one-cent difference')
+        }
+        return decision
+      })
+      ctx.on('tools/result',(exec,result)=>{
+        if (attempt && exec.token===attempt && result.isError && result.error?.message?.includes('独立审查发现问题') &&
+            readFileSync(file,'utf8')===wrong) {
+          writeFileSync(file,orders)
+          console.log('LAB corrected after rejected completion')
+        }
+      })
+    }
+    ctx.on('subagent/start',info=>{
+      active.add(info.id)
+      console.log('LAB child start',info.provider,info.local,active.size)
+    })
+    ctx.on('subagent/end',info=>{
+      active.delete(info.id)
+      console.log('LAB child end',info.stopReason,active.size)
+    })
+  }
   ctx.on('agent/pre-step', async ({agent,modelSelection,signal},next)=>{
+    if (team) {
+      const child=agent.session.header?.origin==='subagent'
+      const n=1+(budgets.get(agent.id)??0)
+      budgets.set(agent.id,n)
+      if (process.env.LAB_ALLOW_FLASH!=='1' || n>(child?6:7) || ++steps>22 ||
+          modelSelection.provider!=='deepseek-official' || modelSelection.model!=='deepseek-flash') {
+        if (!child) ctx.goals.disarm(agent)
+        return {kind:'reject'}
+      }
+      return next()
+    }
     if (strict && process.env.LAB_ALLOW_FLASH==='0' && !steps++) {
       try {
         const g=ctx.goals.get(agent)
@@ -51,6 +100,10 @@ export function apply(ctx) {
     return next()
   })
   ctx.tools.guard(exec=>{
+    if (team) {
+      if (exec.name==='subagent' && !exec.agent?.session.header?.parentSession) return
+      if (exec.name==='structured_output' && exec.agent?.session.header?.origin==='subagent') return
+    }
     if (exec.name==='get_goal') return
     if (exec.name==='update_goal' && ['complete','blocked'].includes(exec.arguments?.action)) return
     if (strict) {

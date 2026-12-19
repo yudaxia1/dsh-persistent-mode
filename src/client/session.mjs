@@ -30,7 +30,7 @@ export function makeModel(ctx,binding) {
     if (!response?.ok) throw new Error(response?.error?.message || '当前连接无法使用持续模式。')
     return {...response.value,received:performance.now()}
   }
-  const settingsOf=({minutes,rounds,reportOnly,checks=[]})=>({minutes,rounds,reportOnly,checks})
+  const settingsOf=({minutes,rounds,reportOnly,teamMode='off',checks=[]})=>({minutes,rounds,reportOnly,teamMode,checks})
   async function refresh() {
     if (inFlight || value.busy) {again=true;return}
     const rev=++sequence
@@ -78,8 +78,8 @@ export function makeModel(ctx,binding) {
     if (focus) input.focus()
   }
   function link(goal) {
-    const {minutes,reportOnly,checks}=value.settings
-    return mutate('link',{id:goal.id,revision:goal.revision,minutes,reportOnly,checks,requestId:nextId()})
+    const {minutes,reportOnly,teamMode,checks}=value.settings
+    return mutate('link',{id:goal.id,revision:goal.revision,minutes,reportOnly,teamMode,checks,requestId:nextId()})
   }
   return {input,update,refresh,mutate,arm,unarm,link,
     subscribe(fn){listeners.add(fn);return ()=>listeners.delete(fn)},
@@ -108,14 +108,19 @@ export function waitTitle(w,now) {
 export function runTitle(data) {
   const {goal:g,run:r}=data
   if (r.unsaved) return '记录未保存'
+  const last=r.team?.members.at(-1)
+  if (r.end==='complete' && r.team) return last?.role==='review' && last.state==='pass'?'已交付 · 审查通过':'目标完成 · 审查未确认'
   if (r.end==='complete' && r.checks?.length) return '已交付 · '+checkSummary(r)
   if (r.end) return {complete:'目标已完成',ended:'已结束',replaced:'已更换目标',cleared:'目标已清除'}[r.end]
   if (r.expired) return '时间已到'
   if (r.pauseReason==='verification') return '已暂停 · 验收未通过'
+  if (r.pauseReason==='review') return '已暂停 · 审查未通过'
   if (r.pauseReason==='repeat') return '已暂停 · 重复失败'
   if (g?.phase==='blocked') return g.roundsStarted>=g.maxGoalRounds?'轮次已用完':'目标受阻'
   if (g?.phase==='paused') return '已暂停'
   if (g?.activation!=='armed') return '待手动恢复'
+  if (r.team?.members.some(m=>m.state==='running')) return last.role==='review'?'独立审查中':'并行分析中'
+  if (last?.role==='review' && last.state==='issues' && !r.reportOnly) return '待修正 · 审查发现问题'
   if (r.waits?.length) return waitTitle(r.waits[0],data.now)
   if (r.waiting) return '等待后台任务'
   if (r.repeated) return '连续失败 · 请检查'
@@ -126,6 +131,8 @@ export function runTitle(data) {
   if (r.checks?.some(c=>c.state==='stale')) return '等待复验'
   if (r.checks?.some(c=>c.state==='failed')) return '验收未通过'
   if (r.checks?.length) return r.checks.every(c=>c.state==='passed')?'验收通过':'进行中 · '+checkSummary(r)
+  if (r.team && !r.reportOnly) return last?.state==='pass' && last.role==='review'?'独立审查通过':
+    r.team.mode==='team'?'团队协作 · 主会话执行':'执行中 · 待审查'
   return '持续模式'
 }
 export function jobOutcome(job) {

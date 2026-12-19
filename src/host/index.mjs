@@ -12,7 +12,7 @@ export async function apply(ctx) {
     await host.close()
     await domain.close()
   }, 'persistent-lab.lifecycle')
-  ctx.on('agent/created',({agent})=>{host.restore(agent)})
+  ctx.on('agent/created',({agent})=>{host.created(agent)})
   ctx.on('agent/disposed',host.release)
   ctx.on('goal/changed',host.changedGoal)
   ctx.on('goal/activation-changed',host.activation)

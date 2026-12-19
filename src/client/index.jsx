@@ -1,5 +1,5 @@
 import React, {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from 'react'
-import {CHECKS, MAX} from '../shared.mjs'
+import {CHECKS, MAX, MEMBERS, MODES, ROLES} from '../shared.mjs'
 import {makeModel,duration,label,runTitle,jobOutcome,checkLabels,checkSummary,shouldRefresh} from './session.mjs'
 import {effortState,selectionFor} from './effort.mjs'
 import css from './styles.css'
@@ -60,9 +60,19 @@ function Setup({model,view,goal,linking}) {
     <div className="pl-line pl-settings">
       <NumberField value={settings.minutes} set={minutes=>change({minutes})}/>
       {!linking && <NumberField kind="rounds" value={settings.rounds} set={rounds=>change({rounds})}/>}
-      <label className="pl-check"><input type="checkbox" checked={settings.reportOnly} onChange={e=>change({reportOnly:e.target.checked,checks:[]})}/>只报告</label>
+      <label className="pl-check"><input type="checkbox" checked={settings.reportOnly} onChange={e=>change({reportOnly:e.target.checked,checks:[],teamMode:'off'})}/>只读</label>
     </div>
     <div className="pl-note">先到上限即停止自动推进，等待和暂停也计时。一个轮次可能调用模型多次。</div>
+    {!settings.reportOnly && <div className="pl-checks">
+      <label className="pl-field">协作方式
+        <select aria-label="协作方式" value={settings.teamMode} disabled={busy} onChange={e=>change({teamMode:e.target.value})}>
+          {Object.entries(MODES).map(([key,title])=><option key={key} value={key}>{title}</option>)}
+        </select>
+      </label>
+      <div className="pl-note">{settings.teamMode==='off'?'持续模式默认不加派成员。开启审查或协作会额外调用模型。':
+        <>{settings.teamMode==='team'?'两名只读成员先并行分析，主会话执行，最后交给独立审查员。':'交付前由新的只读审查员独立核对本地文件。'}
+        最多 {MEMBERS.reviews} 次审查，每名成员最多 {MEMBERS.steps} 步、{MEMBERS.seconds} 秒。额外消耗模型额度，未通过会拦截完成。</>}</div>
+    </div>}
     {!settings.reportOnly && <div className="pl-checks">
       <div className="pl-line">
         <label className="pl-field">严格验收
@@ -91,6 +101,47 @@ function Setup({model,view,goal,linking}) {
   </>
 }
 
+const reviewProblems={
+  unavailable:'无法启动只读成员。请核对 DSH 的委派权限、深度和独立子智能体配置。',
+  capacity:'DSH 空闲成员名额不足。请等待已有任务结束。',
+  workspace:'无法监控原项目目录。请结束持续模式并重新选择本地项目。',
+  changed:'输入或文件有变化，旧结论已失效。',
+  interrupted:'成员已中止，未采纳中止后的结论。',
+  limit:'本次审查次数已用完。请手动核对，或结束后重新关联目标。',
+  unverified:'无法取得有效证据。请查看成员状态或在 DSH 中检查原始记录。',
+  issues:'审查发现问题，请核对下方建议并修正。',
+  readonly:'已停止委派。只读期间不能补做审查或自动提交完成。',
+}
+const memberStates={running:'工作中',pass:'通过',issues:'发现问题',uncertain:'证据不足',failed:'调用失败',
+  denied:'越权已拦截',limit:'达到步数上限',timeout:'超时',stopped:'已中止',stale:'已失效'}
+function Team({run}) {
+  const {mode,members,problem}=run.team
+  const reviews=members.filter(m=>m.role==='review').length
+  const tokens=members.reduce((n,m)=>n+m.tokens,0)
+  return <div className="pl-checks pl-team">
+    <div className="pl-heading"><b>{MODES[mode]}</b><span>审查 {reviews} / {MEMBERS.reviews} 次</span></div>
+    {problem && <div className="pl-warn">{reviewProblems[problem]}</div>}
+    {members.map(({role,state,reads,steps,note,tokens},i)=><details key={i} className="pl-member" data-outcome={state}>
+      <summary><span>{ROLES[role]}{role==='review' && i>0 && members[i-1].role==='review'?' · 复审':''}</span>
+        <span className="pl-note">{steps} 步 · 读取 {reads} 次</span>
+        <b>{state==='pass'&&role!=='review'?'已分析':memberStates[state]}</b>
+      </summary>
+      {note?<div className="pl-finding">
+        <div>{note.summary}</div>
+        {note.comparisons && <div className="pl-comparisons">{note.comparisons.map((c,j)=>
+          <span key={j} className={c.matches?'':'pl-warn'}>{c.name} · {c.matches?c.actual:'预期 '+c.expected+'，实际 '+c.actual}</span>
+        )}</div>}
+        {note.citation && <div><code>{note.citation}</code> · {note.evidence}</div>}
+        {note.suggestion && <div>建议 · {note.suggestion}</div>}
+      </div>:<div className="pl-note">{state==='running'?'正在核对本地文件。':'无可展示的依据。详细内容可在 DSH 子会话中查看。'}</div>}
+      <div className="pl-note">{role==='review'?'独立复核':'分析建议'} · {tokens.toLocaleString()} tokens</div>
+    </details>)}
+    <div className="pl-note">{members.length?'成员只读 · 成员用量 '+tokens.toLocaleString()+' tokens · 含主会话共 '+(run.tokens+tokens).toLocaleString()+' tokens':
+      '交付前将由独立审查员核对本地文件。'}</div>
+    {run.pauseReason==='review' && <div className="pl-note">{reviews>=MEMBERS.reviews || run.reportOnly || run.workspaceChanged?'不再自动重试。可结束持续模式，手动处理原目标。':'核对后可从原生目标栏手动恢复。'}</div>}
+  </div>
+}
+
 function Details({model,view,goal}) {
   const {run:r,now}=view.data
   const [confirm,setConfirm]=useState(null)
@@ -114,8 +165,9 @@ function Details({model,view,goal}) {
       <span>{time(r.stoppedAt??r.deadline)} {r.stoppedAt?'结束':'截止'}</span>
     </div>
     {current && goal.objective && <details className="pl-goal"><summary>原生目标</summary><div className="pl-objective">{goal.objective}</div></details>}
-    {r.reportOnly && <div className="pl-note">本任务后续只报告。新命令、写入和委派已受限，先前发出的操作和已有后台任务可能继续。</div>}
+    {r.reportOnly && <div className="pl-note">本任务后续只读。新命令、写入和委派已受限，先前发出的操作和已有后台任务可能继续。</div>}
     {r.adjusted>0 && <div className="pl-note">本任务已收到 {r.adjusted} 条用户调整。</div>}
+    {r.team && <Team run={r}/>}
     {r.repeated && <div className="pl-warn">{r.failedTool} 已连续 {r.failures} 轮出现同样的失败。{r.pauseReason==='repeat'?'已停止自动尝试，请补充条件后在原生目标栏恢复。':'再有一轮相同失败将暂停。'}</div>}
     {r.waits?.map(w=><div className="pl-line pl-wait" key={w.id}>
       <span>{w.type==='job'?'后台作业 '+w.jobId.slice(-6):'等待外部状态或新消息'} · 预计 {preciseTime(w.until)} 复查</span>
@@ -153,21 +205,21 @@ function Details({model,view,goal}) {
         <span className={e.ok||e.manualWake?'':'pl-warn'}>{e.manualWake?'已唤醒':e.ok?'已返回':'失败'}</span><span>#{e.seq}</span>
       </li>)}
     </ol>}
-    {r.steps>0 && <div className="pl-note">模型回复 {r.steps} 次{r.tokens?' · '+r.tokens.toLocaleString()+' tokens':''}{r.cacheRead?' · 缓存读取 '+r.cacheRead.toLocaleString():''}</div>}
+    {r.steps>0 && <div className="pl-note">{r.team?'主会话 · ':''}模型回复 {r.steps} 次{r.tokens?' · '+r.tokens.toLocaleString()+' tokens':''}{r.cacheRead?' · 缓存读取 '+r.cacheRead.toLocaleString():''}</div>}
     <div className="pl-note">退出码只证明对应命令的结果。工具返回或目标完成不代表全部验收通过。</div>
   </div>
     {managed && !confirm && <div className="pl-line pl-actions pl-footer">
-      {!r.reportOnly && <button type="button" disabled={!canAct} onClick={()=>setConfirm({kind:'restrict'})}>切换为只报告</button>}
+      {!r.reportOnly && <button type="button" disabled={!canAct} onClick={()=>setConfirm({kind:'restrict'})}>切换为只读</button>}
       <button type="button" className="pl-danger" disabled={!canAct} onClick={()=>setConfirm({kind:'end'})}>结束持续模式</button>
     </div>}
     {confirm && <div className="pl-confirm pl-footer" role="group" aria-label="确认操作">
       <span>{confirm.kind==='kill'?'请求终止后台任务 '+confirm.jobId.slice(-6)+'，不结束目标。':
-        confirm.kind==='restrict'?'本次任务后续只报告，不能切回写入。已发出的操作可能继续。':
+        confirm.kind==='restrict'?'本次任务后续只读，不能切回写入。'+(r.team?'将中止成员，无法再自动通过审查。':'')+'已发出的操作可能继续。':
         '停止自动推进并保留原目标。已有后台任务会继续运行。'}</span>
       <div className="pl-line">
         <button type="button" onClick={()=>setConfirm(null)}>取消</button>
         <button type="button" className="pl-primary" disabled={!canAct} onClick={()=>action(confirm.kind,confirm.jobId?{jobId:confirm.jobId}:{})}>
-          {confirm.kind==='kill'?'确认终止':confirm.kind==='restrict'?'确认只报告':'确认结束'}</button>
+          {confirm.kind==='kill'?'确认终止':confirm.kind==='restrict'?'确认只读':'确认结束'}</button>
       </div>
     </div>}
   </>
@@ -307,8 +359,8 @@ export function apply(ctx) {
     const toggle=()=>{
       const change={expanded:!expanded}
       if (armed && expanded) {
-        const {minutes,rounds,reportOnly,checks=[]}=data.armed
-        change.settings={minutes,rounds,reportOnly,checks}
+        const {minutes,rounds,reportOnly,checks=[],teamMode='off'}=data.armed
+        change.settings={minutes,rounds,reportOnly,checks,teamMode}
       }
       model.update(change)
     }
@@ -331,7 +383,8 @@ export function apply(ctx) {
             aria-label={setup?'持续模式设置':'持续模式详情'} title={setup?'持续模式设置':'持续模式详情与原生目标控制'}>
           <InfinityMark/><strong aria-live="polite">{status}</strong>
           {!linking && <Clock {...{data,setup,offline}}/>}
-          {extra && <span className="pl-tag">只报告</span>}
+          {extra && <span className="pl-tag">只读</span>}
+          {armed && data.armed.teamMode && data.armed.teamMode!=='off' && <span className="pl-tag">{MODES[data.armed.teamMode]}</span>}
           {armed && data.armed.checks?.length>0 && <span className="pl-tag">严格验收 · {data.armed.checks.length}</span>}
           {!setup && !r.checks?.length && r.jobs.some(failedJob) && <span className="pl-warn">有未通过项</span>}
           <svg aria-hidden="true" className="pl-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none">

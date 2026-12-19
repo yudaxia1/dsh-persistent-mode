@@ -196,7 +196,7 @@ test('only explicit human steering shrinks tool access, including nested or late
   const t=mockHost()
   await t.start()
   t.round()
-  const input=human('先只报告，不要改文件。')
+  const input=human('先只读，不要改文件。')
   t.first.inbox.nextTurn=[input]
   t.host.steer({agent:t.first,message:input})
   assert.equal((await t.status()).run.reportOnly,false)
@@ -210,12 +210,12 @@ test('only explicit human steering shrinks tool access, including nested or late
   t.rest()
   t.round(2)
   const check=(name,args)=>t.host.guard({agent:t.first,name,arguments:args})
-  for(const name of ['bash','pwsh','write','edit','agent','other','job_kill','create_goal']) assert.match(check(name),/只报告/)
+  for(const name of ['bash','pwsh','write','edit','agent','other','job_kill','create_goal']) assert.match(check(name),/只读/)
   for(const name of ['get_goal','read','grep','glob','job_list','job_output']) assert.equal(check(name),undefined)
-  assert.match(check('update_goal',{goal_id:t.first.goal.id,action:'edit'}),/只报告/)
+  assert.match(check('update_goal',{goal_id:t.first.goal.id,action:'edit'}),/只读/)
   assert.equal(check('update_goal',{goal_id:t.first.goal.id,action:'complete'}),undefined)
   t.change({phase:'complete',activation:'disarmed'})
-  assert.match(check('write'),/只报告/)
+  assert.match(check('write'),/只读/)
   t.rest()
   assert.equal(check('write'),undefined)
 })
@@ -230,10 +230,10 @@ test('steering a waiting job and settling it just before timeout records once, w
   t.event('tool/call',{callId:'w',name:'job_output',arguments:JSON.stringify({job_id:job.id,wait:true})})
   assert.equal(runTitle(await t.status()),'等待后台任务')
   t.clock.advance(59999)
-  const input=human('先只报告，不要改文件。')
+  const input=human('先只读，不要改文件。')
   t.first.inbox.nextStep.push(input)
   t.host.steer({agent:t.first,message:input})
-  assert.match(t.host.guard({agent:t.first,name:'edit'}),/只报告/)
+  assert.match(t.host.guard({agent:t.first,name:'edit'}),/只读/)
   t.event('user/message',t.first.inbox.nextStep.shift())
   Object.assign(job,{status:'completed',exitCode:0})
   t.event('job/settled',{...job,jobId:job.id})
@@ -278,7 +278,7 @@ test('proof metadata is bounded, omits raw payloads, detects exact repeated fail
   assert.equal(JSON.stringify(t.records.get(t.first.id)).includes('sensitive'),false)
 })
 
-test('unavailable durability and write failures fail closed without retrying',async()=>{
+test('unavailable durability and unspecified write failures fail closed without retrying',async()=>{
   for (const kind of ['put','flush','unacknowledged']) {
     const t=mockHost()
     const fail=async()=>{throw new Error('private stack')}
